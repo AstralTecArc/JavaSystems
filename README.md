@@ -1,2 +1,2 @@
 # JavaSystems
-Projetos de Java
+Projetos de Java do curso e ideias para fazer depois o inserir em algum sistema.

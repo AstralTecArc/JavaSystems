@@ -22,16 +22,26 @@ public class PainelJogo extends JPanel {
     private static final int CENTRO_X = LARGURA / 2;
     private static final int CENTRO_Y = ALTURA / 2;
     private static final int RAIO_PLANETA = 100;
+    private static final double GIRO_PLANETA = 0.005;
     private double anguloPlaneta = 0;
 
+    // Power-ups
+    private static final int DURACAO_PODER = 15 * 62; // uns 15 segundos
+    private final ArrayList<PowerUp> powerUps = new ArrayList<>();
+    private int tempoRapido = 0;
+    private int tempoMultiplo = 0;
+    private int tempoTeleguiado = 0;
+    private int nivelVelocidade = 0; // de 0 a 3, dura até o fim do jogo
+    private int tempo = 0;           // usado nas animações do fundo
+
     // Nave (os ângulos são em radianos; -PI/2 é o topo)
-    private static final double VELOCIDADE_NAVE = 0.05;
+    private static final double VELOCIDADE_NAVE = 0.045;
     private double anguloNave = -Math.PI / 2;
     private boolean esquerda = false;
     private boolean direita = false;
 
     // Tiros
-    private static final int ESPERA_ENTRE_TIROS = 15; // em quadros
+    private static final int ESPERA_ENTRE_TIROS = 12; // em quadros
     private final ArrayList<Tiro> tiros = new ArrayList<>();
     private boolean atirando = false;
     private int esperaTiro = 0;
@@ -58,8 +68,8 @@ public class PainelJogo extends JPanel {
 
     private final Random sorteio = new Random();
 
-    // Estrelas: cada uma tem um x e um y
-    private final int[][] estrelas = new int[80][2];
+    // Estrelas: x, y e o momento do piscar
+    private final int[][] estrelas = new int[80][3];
 
     public PainelJogo() {
         setPreferredSize(new Dimension(LARGURA, ALTURA));
@@ -69,6 +79,7 @@ public class PainelJogo extends JPanel {
         for (int i = 0; i < estrelas.length; i++) {
             estrelas[i][0] = sorteio.nextInt(LARGURA);
             estrelas[i][1] = sorteio.nextInt(ALTURA);
+            estrelas[i][2] = sorteio.nextInt(628);
         }
 
         // Teclado: guarda se a tecla está apertada ou não
@@ -108,20 +119,26 @@ public class PainelJogo extends JPanel {
 
     // Muda os valores do jogo
     private void atualizar() {
+        tempo++; // o fundo continua animado mesmo no fim de jogo
         if (fimDeJogo) {
             return; // o jogo fica parado até apertar Enter
         }
 
-        anguloPlaneta += 0.005;
+        anguloPlaneta += GIRO_PLANETA;
+        tempoRapido = Math.max(0, tempoRapido - 1);
+        tempoMultiplo = Math.max(0, tempoMultiplo - 1);
+        tempoTeleguiado = Math.max(0, tempoTeleguiado - 1);
         if (invencivel > 0) {
             invencivel--;
         }
 
+        // Cada orbe de velocidade deixa a nave 25% mais rápida
+        double velocidade = VELOCIDADE_NAVE * (1 + 0.25 * nivelVelocidade);
         if (esquerda) {
-            anguloNave -= VELOCIDADE_NAVE;
+            anguloNave -= velocidade;
         }
         if (direita) {
-            anguloNave += VELOCIDADE_NAVE;
+            anguloNave += velocidade;
         }
 
         // Cria um tiro se o espaço está apertado e a espera acabou
@@ -130,16 +147,18 @@ public class PainelJogo extends JPanel {
         }
         if (atirando && esperaTiro == 0) {
             atirar();
-            esperaTiro = ESPERA_ENTRE_TIROS;
+            esperaTiro = tempoRapido > 0 ? ESPERA_ENTRE_TIROS / 2 : ESPERA_ENTRE_TIROS;
         }
 
         // Move os tiros e apaga os que saíram da tela
         for (Tiro tiro : tiros) {
+            tiro.perseguir(meteoros, CENTRO_X, CENTRO_Y);
             tiro.mover();
         }
         tiros.removeIf(tiro -> tiro.saiuDaTela(LARGURA, ALTURA));
 
         atualizarMeteoros();
+        atualizarPowerUps();
     }
 
     private void atualizarMeteoros() {
@@ -183,11 +202,53 @@ public class PainelJogo extends JPanel {
         if (meteoro.isGrande()) {
             pontos += 200;
             double distancia = meteoro.getDistancia();
-            meteoros.add(new Meteoro(meteoro.getAngulo() - 0.25, distancia, false));
-            meteoros.add(new Meteoro(meteoro.getAngulo() + 0.25, distancia, false));
+            // Os dois pedaços levam um empurrão para os lados e para trás
+            for (int lado = -1; lado <= 1; lado += 2) {
+                Meteoro pedaco = new Meteoro(meteoro.getAngulo() + 0.05 * lado, distancia, false);
+                pedaco.empurrar(0.03 * lado, 4);
+                meteoros.add(pedaco);
+            }
+            soltarPowerUp();
         } else {
             pontos += 100;
         }
+    }
+
+    // Sorteia um tipo e coloca do outro lado do planeta, longe da nave
+    private void soltarPowerUp() {
+        PowerUp.Tipo[] tipos = PowerUp.Tipo.values();
+        PowerUp.Tipo tipo = tipos[sorteio.nextInt(tipos.length)];
+        double angulo = anguloNave + Math.PI / 2 + sorteio.nextDouble() * Math.PI;
+        powerUps.add(new PowerUp(tipo, angulo));
+    }
+
+    private void atualizarPowerUps() {
+        for (int i = powerUps.size() - 1; i >= 0; i--) {
+            PowerUp poder = powerUps.get(i);
+            poder.atualizar(GIRO_PLANETA);
+
+            double distancia = Math.hypot(getSuperficieX(poder.getAngulo()) - getNaveX(),
+                    getSuperficieY(poder.getAngulo()) - getNaveY());
+            if (distancia < 24) { // a nave pegou
+                switch (poder.getTipo()) {
+                    case TIRO_RAPIDO -> tempoRapido = DURACAO_PODER;
+                    case TIRO_MULTIPLO -> tempoMultiplo = DURACAO_PODER;
+                    case TELEGUIADO -> tempoTeleguiado = DURACAO_PODER;
+                    case VELOCIDADE -> nivelVelocidade = Math.min(3, nivelVelocidade + 1);
+                }
+                powerUps.remove(i);
+            } else if (poder.sumiu()) {
+                powerUps.remove(i);
+            }
+        }
+    }
+
+    private double getSuperficieX(double angulo) {
+        return CENTRO_X + Math.cos(angulo) * (RAIO_PLANETA + 14);
+    }
+
+    private double getSuperficieY(double angulo) {
+        return CENTRO_Y + Math.sin(angulo) * (RAIO_PLANETA + 14);
     }
 
     private boolean acertouNave(Meteoro meteoro) {
@@ -223,6 +284,11 @@ public class PainelJogo extends JPanel {
     private void reiniciar() {
         tiros.clear();
         meteoros.clear();
+        powerUps.clear();
+        tempoRapido = 0;
+        tempoMultiplo = 0;
+        tempoTeleguiado = 0;
+        nivelVelocidade = 0;
         vidaPlaneta = VIDA_MAXIMA;
         anguloNave = -Math.PI / 2;
         esperaTiro = 0;
@@ -238,7 +304,12 @@ public class PainelJogo extends JPanel {
         double distancia = RAIO_PLANETA + 36;
         double x = CENTRO_X + Math.cos(anguloNave) * distancia;
         double y = CENTRO_Y + Math.sin(anguloNave) * distancia;
-        tiros.add(new Tiro(x, y, anguloNave));
+        boolean teleguiado = tempoTeleguiado > 0;
+        tiros.add(new Tiro(x, y, anguloNave, teleguiado));
+        if (tempoMultiplo > 0) {
+            tiros.add(new Tiro(x, y, anguloNave - 0.2, teleguiado));
+            tiros.add(new Tiro(x, y, anguloNave + 0.2, teleguiado));
+        }
     }
 
     // Desenha tudo na tela
@@ -253,6 +324,9 @@ public class PainelJogo extends JPanel {
             desenharFimDeJogo(g2);
         } else {
             desenharPlaneta(g2);
+            for (PowerUp poder : powerUps) {
+                poder.desenhar(g2, getSuperficieX(poder.getAngulo()), getSuperficieY(poder.getAngulo()));
+            }
             for (Tiro tiro : tiros) {
                 tiro.desenhar(g2);
             }
@@ -271,15 +345,18 @@ public class PainelJogo extends JPanel {
     }
 
     private void desenharFundo(Graphics2D g2) {
-        g2.setColor(Color.WHITE);
         for (int[] estrela : estrelas) {
+            // A transparência sobe e desce devagar: a estrela pisca
+            int brilho = (int) (150 + 105 * Math.sin(tempo * 0.02 + estrela[2] / 100.0));
+            g2.setColor(new Color(255, 255, 255, brilho));
             g2.fillOval(estrela[0], estrela[1], 3, 3);
         }
 
         // Sol no canto (só cenário)
-        desenharCirculo(g2, LARGURA, 0, 190, new Color(204, 82, 0));
-        desenharCirculo(g2, LARGURA, 0, 165, new Color(255, 127, 39));
-        desenharCirculo(g2, LARGURA, 0, 130, new Color(255, 242, 0));
+        int pulso = (int) (8 * Math.sin(tempo * 0.03)); // o sol pulsa
+        desenharCirculo(g2, LARGURA, 0, 190 + pulso, new Color(204, 82, 0));
+        desenharCirculo(g2, LARGURA, 0, 165 + pulso, new Color(255, 127, 39));
+        desenharCirculo(g2, LARGURA, 0, 130 + pulso / 2, new Color(255, 242, 0));
     }
 
     private void desenharPlaneta(Graphics2D g2) {
@@ -339,10 +416,30 @@ public class PainelJogo extends JPanel {
         g2.setFont(new Font("SansSerif", Font.BOLD, 20));
         g2.drawString("Pontos: " + pontos, 20, 35);
 
+        // Poderes ativos, com os segundos que faltam
+        g2.setFont(new Font("SansSerif", Font.BOLD, 14));
+        int linha = 60;
+        linha = escreverPoder(g2, "Tiro rápido", tempoRapido, new Color(255, 90, 90), linha);
+        linha = escreverPoder(g2, "Tiro triplo", tempoMultiplo, new Color(255, 242, 0), linha);
+        linha = escreverPoder(g2, "Teleguiado", tempoTeleguiado, new Color(120, 150, 255), linha);
+        if (nivelVelocidade > 0) {
+            g2.setColor(new Color(0, 255, 240));
+            g2.drawString("Velocidade nível " + nivelVelocidade, 20, linha);
+        }
+
         // Um triângulo para cada vida
         for (int i = 0; i < vidas; i++) {
             desenharNave(g2, LARGURA - 130 + i * 40, ALTURA - 28, 0);
         }
+    }
+
+    private int escreverPoder(Graphics2D g2, String nome, int restante, Color cor, int linha) {
+        if (restante == 0) {
+            return linha;
+        }
+        g2.setColor(cor);
+        g2.drawString(nome + " " + (restante / 62 + 1) + "s", 20, linha);
+        return linha + 20;
     }
 
     private void desenharFimDeJogo(Graphics2D g2) {

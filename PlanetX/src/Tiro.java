@@ -1,16 +1,19 @@
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.util.ArrayList;
 
 public class Tiro {
 
-    private static final double VELOCIDADE = 7;
+    private static final double VELOCIDADE = 9;
 
     // Cada tiro tem a sua posição e a sua direção
     private double x;
     private double y;
-    private final double angulo;
+    private double angulo;
+    private final boolean teleguiado;
 
-    public Tiro(double x, double y, double angulo) {
+    public Tiro(double x, double y, double angulo, boolean teleguiado) {
+        this.teleguiado = teleguiado;
         this.x = x;
         this.y = y;
         this.angulo = angulo;
@@ -20,6 +23,27 @@ public class Tiro {
     public void mover() {
         x += Math.cos(angulo) * VELOCIDADE;
         y += Math.sin(angulo) * VELOCIDADE;
+    }
+
+    // Tiro teleguiado: vira aos poucos na direção do meteoro mais perto
+    public void perseguir(ArrayList<Meteoro> meteoros, int centroX, int centroY) {
+        if (!teleguiado) {
+            return;
+        }
+        double menor = Double.MAX_VALUE;
+        double desejado = angulo;
+        for (Meteoro m : meteoros) {
+            double mx = m.getX(centroX);
+            double my = m.getY(centroY);
+            boolean naTela = mx > 0 && mx < centroX * 2 && my > 0 && my < centroY * 2;
+            double distancia = Math.hypot(mx - x, my - y);
+            if (naTela && distancia < menor) {
+                menor = distancia;
+                desejado = Math.atan2(my - y, mx - x);
+            }
+        }
+        double diferenca = Math.atan2(Math.sin(desejado - angulo), Math.cos(desejado - angulo));
+        angulo += Math.max(-0.12, Math.min(0.12, diferenca));
     }
 
     public double getX() {

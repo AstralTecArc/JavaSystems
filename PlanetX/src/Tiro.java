@@ -11,6 +11,7 @@ public class Tiro {
     private double y;
     private double angulo;
     private final boolean teleguiado;
+    private int vida = 90; // o teleguiado some depois de uns 1,5 segundo
 
     public Tiro(double x, double y, double angulo, boolean teleguiado) {
         this.teleguiado = teleguiado;
@@ -21,6 +22,7 @@ public class Tiro {
 
     // Anda um pouco na direção em que foi disparado
     public void mover() {
+        vida--;
         x += Math.cos(angulo) * VELOCIDADE;
         y += Math.sin(angulo) * VELOCIDADE;
     }
@@ -43,7 +45,7 @@ public class Tiro {
             }
         }
         double diferenca = Math.atan2(Math.sin(desejado - angulo), Math.cos(desejado - angulo));
-        angulo += Math.max(-0.12, Math.min(0.12, diferenca));
+        angulo += Math.max(-0.18, Math.min(0.18, diferenca));
     }
 
     public double getX() {
@@ -55,7 +57,7 @@ public class Tiro {
     }
 
     public boolean saiuDaTela(int largura, int altura) {
-        return x < 0 || x > largura || y < 0 || y > altura;
+        return (teleguiado && vida <= 0) || x < 0 || x > largura || y < 0 || y > altura;
     }
 
     public void desenhar(Graphics2D g2) {

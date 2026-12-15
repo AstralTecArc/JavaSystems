@@ -1,12 +1,14 @@
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Random;
 import javax.swing.JPanel;
@@ -16,7 +18,7 @@ public class PainelJogo extends JPanel {
 
     // Tela
     private static final int LARGURA = 900;
-    private static final int ALTURA = 700;
+    private static final int ALTURA = 600;
 
     // Planeta (fica no centro)
     private static final int CENTRO_X = LARGURA / 2;
@@ -65,8 +67,17 @@ public class PainelJogo extends JPanel {
     private static final int DANO_GRANDE = 2000;
     private int vidaPlaneta = VIDA_MAXIMA;
     private boolean fimDeJogo = false;
+    private Explosao explosao; // só existe quando o planeta explode
 
     private final Random sorteio = new Random();
+
+    // Telas do jogo
+    private enum Tela { MENU, PLACAR, JOGO }
+    private Tela tela = Tela.MENU;
+    private int opcao = 0; // botão marcado no menu
+    private boolean pausado = false;
+    private final Placar placar = new Placar(
+            Path.of(System.getProperty("user.home"), ".defensor_do_planeta.txt"));
 
     // Estrelas: x, y e o momento do piscar
     private final int[][] estrelas = new int[80][3];
@@ -76,10 +87,10 @@ public class PainelJogo extends JPanel {
         setBackground(Color.BLACK);
         setFocusable(true);
 
-        for (int i = 0; i < estrelas.length; i++) {
-            estrelas[i][0] = sorteio.nextInt(LARGURA);
-            estrelas[i][1] = sorteio.nextInt(ALTURA);
-            estrelas[i][2] = sorteio.nextInt(628);
+        for (int[] estrela : estrelas) {
+            estrela[0] = sorteio.nextInt(LARGURA);
+            estrela[1] = sorteio.nextInt(ALTURA);
+            estrela[2] = sorteio.nextInt(628);
         }
 
         // Teclado: guarda se a tecla está apertada ou não
@@ -94,6 +105,26 @@ public class PainelJogo extends JPanel {
                 mudarTecla(e.getKeyCode(), false);
             }
         });
+
+        // Mouse: passar por cima marca o botão, clicar escolhe
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                apontar(e);
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                requestFocusInWindow();
+                if (tela == Tela.MENU && apontar(e)) {
+                    escolher();
+                } else if (tela == Tela.PLACAR) {
+                    tela = Tela.MENU;
+                }
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
 
         // Laço do jogo: roda mais ou menos 60 vezes por segundo
         new Timer(16, e -> {
@@ -112,16 +143,58 @@ public class PainelJogo extends JPanel {
         if (tecla == KeyEvent.VK_SPACE) {
             atirando = apertada;
         }
-        if (tecla == KeyEvent.VK_ENTER && apertada && fimDeJogo) {
+        if (!apertada) {
+            return;
+        }
+
+        if (tela == Tela.MENU) {
+            switch (tecla) {
+                case KeyEvent.VK_UP -> opcao = (opcao + 2) % 3;
+                case KeyEvent.VK_DOWN -> opcao = (opcao + 1) % 3;
+                case KeyEvent.VK_ENTER -> escolher();
+                default -> { }
+            }
+        } else if (tecla == KeyEvent.VK_ESCAPE) {
+            if (tela == Tela.JOGO && !fimDeJogo) {
+                placar.salvar(pontos); // saiu no meio: salva mesmo assim
+            }
+            tela = Tela.MENU;
+        } else if (tecla == KeyEvent.VK_P && tela == Tela.JOGO) {
+            pausado = !pausado;
+        } else if (tecla == KeyEvent.VK_ENTER && fimDeJogo && explosaoTerminou()) {
             reiniciar();
+        }
+    }
+
+    private boolean apontar(MouseEvent e) {
+        for (int i = 0; i < Menu.OPCOES.length; i++) {
+            if (Menu.botao(i).contains(e.getPoint())) {
+                opcao = i;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void escolher() {
+        switch (opcao) {
+            case 0 -> {
+                reiniciar();
+                tela = Tela.JOGO;
+            }
+            case 1 -> tela = Tela.PLACAR;
+            default -> System.exit(0);
         }
     }
 
     // Muda os valores do jogo
     private void atualizar() {
         tempo++; // o fundo continua animado mesmo no fim de jogo
-        if (fimDeJogo) {
-            return; // o jogo fica parado até apertar Enter
+        if (explosao != null && tela == Tela.JOGO && !pausado) {
+            explosao.atualizar();
+        }
+        if (tela != Tela.JOGO || pausado || fimDeJogo) {
+            return; // o jogo fica parado
         }
 
         anguloPlaneta += GIRO_PLANETA;
@@ -194,7 +267,16 @@ public class PainelJogo extends JPanel {
         if (vidaPlaneta <= 0 || vidas <= 0) {
             vidaPlaneta = Math.max(vidaPlaneta, 0);
             fimDeJogo = true;
+            placar.salvar(pontos);
+            if (vidaPlaneta == 0) {
+                explosao = new Explosao(CENTRO_X, CENTRO_Y);
+            }
         }
+    }
+
+    // O texto e o Enter só aparecem depois que a explosão passa
+    private boolean explosaoTerminou() {
+        return explosao == null || explosao.getIdade() > 70;
     }
 
     // Dá os pontos e, se o meteoro era grande, divide em dois
@@ -208,27 +290,25 @@ public class PainelJogo extends JPanel {
                 pedaco.empurrar(0.03 * lado, 4);
                 meteoros.add(pedaco);
             }
-            soltarPowerUp();
+            soltarPowerUp(meteoro);
         } else {
             pontos += 100;
         }
     }
 
-    // Sorteia um tipo e coloca do outro lado do planeta, longe da nave
-    private void soltarPowerUp() {
+    // Sorteia um tipo e solta de onde o meteoro grande foi destruído
+    private void soltarPowerUp(Meteoro meteoro) {
         PowerUp.Tipo[] tipos = PowerUp.Tipo.values();
         PowerUp.Tipo tipo = tipos[sorteio.nextInt(tipos.length)];
-        double angulo = anguloNave + Math.PI / 2 + sorteio.nextDouble() * Math.PI;
-        powerUps.add(new PowerUp(tipo, angulo));
+        powerUps.add(new PowerUp(tipo, meteoro.getAngulo(), meteoro.getDistancia()));
     }
 
     private void atualizarPowerUps() {
         for (int i = powerUps.size() - 1; i >= 0; i--) {
             PowerUp poder = powerUps.get(i);
-            poder.atualizar(GIRO_PLANETA);
+            poder.atualizar(GIRO_PLANETA, RAIO_PLANETA + 14);
 
-            double distancia = Math.hypot(getSuperficieX(poder.getAngulo()) - getNaveX(),
-                    getSuperficieY(poder.getAngulo()) - getNaveY());
+            double distancia = Math.hypot(getPoderX(poder) - getNaveX(), getPoderY(poder) - getNaveY());
             if (distancia < 24) { // a nave pegou
                 switch (poder.getTipo()) {
                     case TIRO_RAPIDO -> tempoRapido = DURACAO_PODER;
@@ -243,12 +323,12 @@ public class PainelJogo extends JPanel {
         }
     }
 
-    private double getSuperficieX(double angulo) {
-        return CENTRO_X + Math.cos(angulo) * (RAIO_PLANETA + 14);
+    private double getPoderX(PowerUp poder) {
+        return CENTRO_X + Math.cos(poder.getAngulo()) * poder.getDistancia();
     }
 
-    private double getSuperficieY(double angulo) {
-        return CENTRO_Y + Math.sin(angulo) * (RAIO_PLANETA + 14);
+    private double getPoderY(PowerUp poder) {
+        return CENTRO_Y + Math.sin(poder.getAngulo()) * poder.getDistancia();
     }
 
     private boolean acertouNave(Meteoro meteoro) {
@@ -297,6 +377,8 @@ public class PainelJogo extends JPanel {
         invencivel = 0;
         pontos = 0;
         fimDeJogo = false;
+        pausado = false;
+        explosao = null;
     }
 
     private void atirar() {
@@ -319,13 +401,28 @@ public class PainelJogo extends JPanel {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        if (tela == Tela.MENU) {
+            Menu.desenhar(g2, opcao);
+            g2.dispose();
+            return;
+        }
+        if (tela == Tela.PLACAR) {
+            Menu.desenharPlacar(g2, placar);
+            g2.dispose();
+            return;
+        }
+
+        if (explosao != null) {
+            explosao.tremer(g2);
+        }
         desenharFundo(g2);
         if (fimDeJogo) {
             desenharFimDeJogo(g2);
         } else {
             desenharPlaneta(g2);
             for (PowerUp poder : powerUps) {
-                poder.desenhar(g2, getSuperficieX(poder.getAngulo()), getSuperficieY(poder.getAngulo()));
+                poder.desenhar(g2, getPoderX(poder), getPoderY(poder));
             }
             for (Tiro tiro : tiros) {
                 tiro.desenhar(g2);
@@ -340,6 +437,9 @@ public class PainelJogo extends JPanel {
         }
         desenharBarraVida(g2);
         desenharVidasEPontos(g2);
+        if (pausado) {
+            Menu.texto(g2, "PAUSADO - aperte P", CENTRO_X, 90, 28, Color.WHITE);
+        }
 
         g2.dispose();
     }
@@ -407,17 +507,24 @@ public class PainelJogo extends JPanel {
         g2.fillRect(x, y, largura * vidaPlaneta / VIDA_MAXIMA, 22);
 
         g2.setColor(Color.RED);
-        g2.setFont(new Font("Monospaced", Font.BOLD, 14));
+        g2.setFont(Recursos.fonte(14));
         desenharTextoCentralizado(g2, vidaPlaneta + "/" + VIDA_MAXIMA, y + 16);
     }
 
     private void desenharVidasEPontos(Graphics2D g2) {
         g2.setColor(Color.WHITE);
-        g2.setFont(new Font("SansSerif", Font.BOLD, 20));
+        g2.setFont(Recursos.fonte(20));
         g2.drawString("Pontos: " + pontos, 20, 35);
 
+        for (int i = 0; i < vidas; i++) { // um triângulo para cada vida
+            desenharNave(g2, LARGURA - 130 + i * 40, ALTURA - 28, 0);
+        }
+        if (fimDeJogo) {
+            return; // no fim de jogo não mostra os poderes
+        }
+
         // Poderes ativos, com os segundos que faltam
-        g2.setFont(new Font("SansSerif", Font.BOLD, 14));
+        g2.setFont(Recursos.fonte(14));
         int linha = 60;
         linha = escreverPoder(g2, "Tiro rápido", tempoRapido, new Color(255, 90, 90), linha);
         linha = escreverPoder(g2, "Tiro triplo", tempoMultiplo, new Color(255, 242, 0), linha);
@@ -425,11 +532,6 @@ public class PainelJogo extends JPanel {
         if (nivelVelocidade > 0) {
             g2.setColor(new Color(0, 255, 240));
             g2.drawString("Velocidade nível " + nivelVelocidade, 20, linha);
-        }
-
-        // Um triângulo para cada vida
-        for (int i = 0; i < vidas; i++) {
-            desenharNave(g2, LARGURA - 130 + i * 40, ALTURA - 28, 0);
         }
     }
 
@@ -445,22 +547,22 @@ public class PainelJogo extends JPanel {
     private void desenharFimDeJogo(Graphics2D g2) {
         String titulo;
         if (vidaPlaneta == 0) {
-            // Explosão no lugar do planeta
-            desenharCirculo(g2, CENTRO_X, CENTRO_Y, 150, new Color(204, 82, 0));
-            desenharCirculo(g2, CENTRO_X, CENTRO_Y, 110, new Color(255, 127, 39));
-            desenharCirculo(g2, CENTRO_X, CENTRO_Y, 65, new Color(255, 242, 0));
+            explosao.desenhar(g2); // explosão no lugar do planeta
             titulo = "O PLANETA EXPLODIU!";
         } else {
             desenharPlaneta(g2);
             titulo = "SUA NAVE FOI DESTRUÍDA!";
         }
 
+        if (!explosaoTerminou()) {
+            return; // primeiro só a explosão
+        }
         g2.setColor(Color.WHITE);
-        g2.setFont(new Font("SansSerif", Font.BOLD, 32));
+        g2.setFont(Recursos.fonte(32));
         desenharTextoCentralizado(g2, titulo, CENTRO_Y - 180);
-        g2.setFont(new Font("SansSerif", Font.PLAIN, 20));
+        g2.setFont(Recursos.fonte(20));
         desenharTextoCentralizado(g2, "Você fez " + pontos + " pontos", CENTRO_Y + 180);
-        desenharTextoCentralizado(g2, "Aperte Enter para jogar de novo", CENTRO_Y + 215);
+        desenharTextoCentralizado(g2, "Enter: jogar de novo   Esc: menu", CENTRO_Y + 215);
     }
 
     private void desenharTextoCentralizado(Graphics2D g2, String texto, int y) {

@@ -7,17 +7,29 @@ public class PowerUp {
 
     private final Tipo tipo;
     private double angulo;       // posição na superfície do planeta
-    private int tempo = 20 * 62; // some depois de uns 20 segundos
+    private int tempo = 20 * 62; // some depois de uns 20 segundos no chão
+    private double distancia;    // distância até o centro (diminui enquanto cai)
+    private int idade = 0;       // usado no brilho
 
-    public PowerUp(Tipo tipo, double angulo) {
+    public PowerUp(Tipo tipo, double angulo, double distancia) {
+        this.distancia = distancia;
         this.tipo = tipo;
         this.angulo = angulo;
     }
 
-    // Gira junto com o planeta e gasta o tempo
-    public void atualizar(double giroPlaneta) {
-        angulo += giroPlaneta;
-        tempo--;
+    // Primeiro cai até o chão; depois gira com o planeta e gasta o tempo
+    public void atualizar(double giroPlaneta, double chao) {
+        idade++;
+        if (distancia > chao) {
+            distancia = Math.max(chao, distancia - 2);
+        } else {
+            angulo += giroPlaneta;
+            tempo--;
+        }
+    }
+
+    public double getDistancia() {
+        return distancia;
     }
 
     public boolean sumiu() {
@@ -43,7 +55,7 @@ public class PowerUp {
         Color cor = getCor();
 
         // Brilho: círculos transparentes que crescem e diminuem
-        int pulso = (int) (4 * Math.sin(tempo * 0.1));
+        int pulso = (int) (4 * Math.sin(idade * 0.1));
         pincel.setColor(new Color(cor.getRed(), cor.getGreen(), cor.getBlue(), 55));
         for (int raio = 24; raio >= 14; raio -= 5) {
             int r = raio + pulso;
